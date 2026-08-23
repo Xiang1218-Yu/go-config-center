@@ -1,0 +1,13 @@
+# built binary
+/config-center
+/cmd/demo/demo
+
+# runtime snapshot directory (created at startup)
+/data/*.json
+
+# client SDK cache
+/tmp/
+
+# editor
+.DS_Store
+*.swp
