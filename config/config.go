@@ -15,7 +15,7 @@ import (
 type Config struct {
 	Port            string
 	DataDir         string
-	PersistInterval int // seconds between background disk saves
+	PersistInterval int // seconds between background disk saves; 0 disables periodic saves (shutdown still flushes)
 	DefaultToken    string
 	EnableAuth      bool
 	ReadTimeout     int // seconds

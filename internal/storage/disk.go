@@ -64,13 +64,20 @@ func (d *DiskStore) Start(ctx context.Context) {
 }
 
 // loop saves on the configured interval until Close is called or ctx is done.
+// An interval of 0 disables the periodic saver — the loop then just waits for
+// shutdown, which still flushes a final snapshot via Close. (A zero interval
+// cannot be passed to NewTicker, which panics on non-positive values.)
 func (d *DiskStore) loop(ctx context.Context) {
 	defer close(d.doneCh)
-	interval := d.interval
-	if interval == 0 {
-		interval = 0
+	if d.interval <= 0 {
+		// Periodic saving disabled: wait for shutdown without a ticker.
+		select {
+		case <-ctx.Done():
+		case <-d.stopCh:
+		}
+		return
 	}
-	t := time.NewTicker(interval)
+	t := time.NewTicker(d.interval)
 	defer t.Stop()
 	for {
 		select {

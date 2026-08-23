@@ -45,10 +45,9 @@ type Server struct {
 // state from disk, and ensures a bootstrap admin token exists.
 func New(cfg config.Config) (*Server, error) {
 	store := storage.NewMemory()
+	// PersistInterval of 0 disables periodic disk saves; shutdown still
+	// flushes a final snapshot. See DiskStore.loop.
 	diskInterval := time.Duration(cfg.PersistInterval) * time.Second
-	if cfg.PersistInterval == 0 {
-		diskInterval = 0
-	}
 	disk, err := storage.NewDisk(store, cfg.DataDir, diskInterval)
 	if err != nil {
 		return nil, err
