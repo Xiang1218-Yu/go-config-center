@@ -105,8 +105,3 @@ type Token struct {
 	Description string    `json:"description,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 }
-
-// Public returns the token shape used by administrative listing endpoints.
-func (t Token) Public() Token {
-	return t
-}

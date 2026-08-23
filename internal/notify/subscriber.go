@@ -45,12 +45,13 @@ func (s *Subscriber) matches(appID, env string) bool {
 // is full (a previous change was not consumed), the change is dropped rather
 // than stalling the publisher. Returns whether the change was queued.
 func (s *Subscriber) deliver(c Change) bool {
+	delivered := false
 	select {
 	case s.ch <- c:
-		return true
+		delivered = true
 	default:
-		return false
 	}
+	return delivered
 }
 
 // Wait blocks until a change is delivered, ctx is canceled, or timeout elapses.

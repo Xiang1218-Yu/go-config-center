@@ -26,7 +26,9 @@ func LongPollHandler(hub *Hub, timeout time.Duration) http.HandlerFunc {
 		since := parseSince(r.URL.Query().Get("since"))
 
 		sub, id := hub.Subscribe(appID, env)
-		defer hub.Unsubscribe(id)
+		defer func() {
+			go hub.Unsubscribe(id)
+		}()
 
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()

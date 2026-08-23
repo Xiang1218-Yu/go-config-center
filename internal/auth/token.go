@@ -132,15 +132,7 @@ func (tm *TokenManager) Create(ctx context.Context, in CreateInput) (types.Token
 
 // List returns every persisted token.
 func (tm *TokenManager) List(ctx context.Context) ([]types.Token, error) {
-	tokens, err := tm.store.ListTokens(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]types.Token, 0, len(tokens))
-	for _, token := range tokens {
-		out = append(out, token.Public())
-	}
-	return out, nil
+	return tm.store.ListTokens(ctx)
 }
 
 // SetActive toggles a token's active flag without changing its value. A

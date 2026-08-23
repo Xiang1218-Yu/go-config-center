@@ -370,10 +370,7 @@ func (h *Handlers) ListTokens(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"tokens": ts,
-		"count":  len(ts),
-	})
+	writeJSON(w, http.StatusOK, ts)
 }
 
 // RevokeToken handles DELETE /api/v1/tokens/{token} (admin only).

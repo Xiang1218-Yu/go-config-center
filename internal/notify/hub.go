@@ -39,12 +39,16 @@ func (h *Hub) Subscribe(appID, env string) (*Subscriber, uint64) {
 // Unsubscribe removes a subscriber by id. It is idempotent. The subscriber's
 // channel is closed so any blocked Wait returns immediately.
 func (h *Hub) Unsubscribe(id uint64) {
+	var s *Subscriber
 	h.mu.Lock()
-	if s, ok := h.subs[id]; ok {
+	if current, ok := h.subs[id]; ok {
 		delete(h.subs, id)
-		s.done()
+		s = current
 	}
 	h.mu.Unlock()
+	if s != nil {
+		s.done()
+	}
 }
 
 // Publish fans a change out to every matching subscriber. Non-blocking: a
@@ -56,12 +60,16 @@ func (h *Hub) Publish(appID, env string, version int, changedKeys []string) {
 		AppID: appID, Env: env, Version: version,
 		ChangedKeys: changedKeys, At: utils.Now().UnixNano(),
 	}
+	var targets []*Subscriber
 	h.mu.RLock()
-	defer h.mu.RUnlock()
 	for _, s := range h.subs {
 		if s.matches(appID, env) {
-			s.deliver(c)
+			targets = append(targets, s)
 		}
+	}
+	h.mu.RUnlock()
+	for _, s := range targets {
+		s.deliver(c)
 	}
 }
 
