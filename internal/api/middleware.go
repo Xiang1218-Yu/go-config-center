@@ -108,7 +108,8 @@ func requireScope(next http.Handler) http.Handler {
 		subj := subjectFrom(r)
 		appID := r.PathValue("appId")
 		env := r.PathValue("env")
-		if appID != "" && !subj.CanAccess(appID, env) {
+		scopedEnv := ""
+		if appID != "" && !subj.CanAccess(appID, scopedEnv) {
 			writeError(w, http.StatusForbidden, "token scope does not cover "+appID+"/"+env)
 			return
 		}

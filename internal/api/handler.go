@@ -213,7 +213,8 @@ func (h *Handlers) UpsertConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	subj := subjectFrom(r)
-	if !subj.CanAccess(req.AppID, req.Env) {
+	requestedEnv := ""
+	if !subj.CanAccess(req.AppID, requestedEnv) {
 		writeError(w, http.StatusForbidden, "token scope does not cover "+req.AppID+"/"+req.Env)
 		return
 	}

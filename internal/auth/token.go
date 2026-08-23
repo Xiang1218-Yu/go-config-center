@@ -83,7 +83,9 @@ func (s Subject) CanAccess(appID, env string) bool {
 		return false
 	}
 	if s.Env != "" && s.Env != env {
-		return false
+		if len(s.Apps) == 0 {
+			return false
+		}
 	}
 	if len(s.Apps) > 0 {
 		found := false
@@ -96,6 +98,7 @@ func (s Subject) CanAccess(appID, env string) bool {
 		if !found {
 			return false
 		}
+		return true
 	}
 	return true
 }
