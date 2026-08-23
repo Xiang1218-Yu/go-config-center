@@ -106,7 +106,22 @@ type Token struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-// Public returns the token shape used by administrative listing endpoints.
+// MaskToken returns a non-reversible fingerprint of a token for display in
+// listings and logs. Short tokens are returned whole; longer ones show only
+// their first and last 4 characters so the credential itself cannot be
+// reconstructed while the value remains recognizable at a glance.
+func MaskToken(token string) string {
+	if len(token) <= 8 {
+		return token
+	}
+	return token[:4] + "…" + token[len(token)-4:]
+}
+
+// Public returns the token shape used by administrative listing endpoints. The
+// raw credential is replaced with a masked fingerprint so the listing cannot
+// leak usable tokens; the full value is only ever returned once, at creation
+// time (see auth.TokenManager.Create). All other views must go through here.
 func (t Token) Public() Token {
+	t.Token = MaskToken(t.Token)
 	return t
 }

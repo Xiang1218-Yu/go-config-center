@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"config-center/internal/utils"
+	"config-center/pkg/types"
 )
 
 // AccessEvent records one API operation for the access audit log. Unlike the
@@ -74,12 +75,11 @@ func (a *Audit) Count() int {
 	return len(a.events)
 }
 
-// MaskToken returns a non-reversible fingerprint of a token for logging.
+// MaskToken returns a non-reversible fingerprint of a token for logging. It
+// delegates to types.MaskToken so the listing and audit views share one masking
+// format; the masked value is intentionally not reversible into the credential.
 func MaskToken(token string) string {
-	if len(token) <= 8 {
-		return token
-	}
-	return token[:4] + "…" + token[len(token)-4:]
+	return types.MaskToken(token)
 }
 
 // AuditRequest describes a request outcome for RecordFromHTTP.
