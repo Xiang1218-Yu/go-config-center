@@ -23,7 +23,7 @@ func snapshotBundle(b *types.AppConfig, version int, note string) *types.AppConf
 	cp.Configs = make(map[string]types.ConfigValue, len(b.Configs))
 	now := utils.Now()
 	for k, v := range b.Configs {
-		v.Version = b.Version
+		v.Version = version
 		cp.Configs[k] = v
 	}
 	cp.CreatedAt = now

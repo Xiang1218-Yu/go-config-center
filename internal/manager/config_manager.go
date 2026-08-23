@@ -75,11 +75,12 @@ func (m *Manager) Get(ctx context.Context, appID, env, key string, version int) 
 
 // GetBatch returns the values for the requested keys in the currently
 // published bundle (or a specific version). Missing keys are omitted from the
-// result rather than erroring.
-func (m *Manager) GetBatch(ctx context.Context, appID, env string, keys []string, version int) (map[string]types.ConfigValue, error) {
+// result rather than erroring. The returned version is the bundle version the
+// values belong to (current or the requested historical one).
+func (m *Manager) GetBatch(ctx context.Context, appID, env string, keys []string, version int) (map[string]types.ConfigValue, int, error) {
 	b, err := m.bundleForRead(ctx, appID, env, version)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	out := make(map[string]types.ConfigValue, len(keys))
 	for _, k := range keys {
@@ -87,7 +88,7 @@ func (m *Manager) GetBatch(ctx context.Context, appID, env string, keys []string
 			out[k] = v
 		}
 	}
-	return out, nil
+	return out, b.Version, nil
 }
 
 // GetAll returns every entry in the currently published bundle (or a specific
@@ -212,15 +213,26 @@ func (m *Manager) Publish(ctx context.Context, appID, env, operator string) (int
 		return 0, fmt.Errorf("%w: %v", ErrValidation, res.Errors)
 	}
 
-	publishedVersion := b.Version
-	newVer := nextVersion(publishedVersion)
-	snap := snapshotBundle(b, publishedVersion, "")
+	newVer := nextVersion(b.Version)
+	// Snapshot the live bundle under the NEW version number. Saving it under
+	// the prior version (b.Version) left /versions trailing the current read
+	// by one, made reads-by-version miss the just-published version, and let a
+	// later publish overwrite the slot of an earlier one — so a version read
+	// could return the wrong snapshot. The snapshot, the live bundle, and the
+	// history entry must all agree on newVer.
+	snap := snapshotBundle(b, newVer, "")
 	if err := m.store.SaveVersion(ctx, snap); err != nil {
 		return 0, err
 	}
-	// Bump the live bundle's version so reads report the published version.
+	// Bump the live bundle's version and re-stamp every entry so single-key
+	// reads (which surface entry.Version) agree with whole-bundle reads (which
+	// surface bundle.Version).
 	b.Version = newVer
 	b.UpdatedAt = utils.Now()
+	for k, v := range b.Configs {
+		v.Version = newVer
+		b.Configs[k] = v
+	}
 	if err := m.store.SaveBundle(ctx, b); err != nil {
 		return 0, err
 	}

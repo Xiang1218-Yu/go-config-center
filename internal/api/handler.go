@@ -107,7 +107,9 @@ func (h *Handlers) GetConfig(w http.ResponseWriter, r *http.Request) {
 		handleStoreErr(w, err)
 		return
 	}
-	cv.Version = version
+	// cv.Version already reflects the bundle version the entry belongs to
+	// (current or the requested historical one). Do NOT overwrite it with the
+	// request's ?version=, which is 0 for "current" and would misreport.
 	if acceptYAML(r) && cv.Format == types.FormatYAML {
 		writeText(w, http.StatusOK, cv.Value)
 		return
@@ -125,19 +127,19 @@ func (h *Handlers) GetEnvConfig(w http.ResponseWriter, r *http.Request) {
 	keysParam := r.URL.Query().Get("keys")
 	if keysParam != "" {
 		keys := splitCSV(keysParam)
-		batch, err := h.mgr.GetBatch(r.Context(), appID, env, keys, version)
+		batch, ver, err := h.mgr.GetBatch(r.Context(), appID, env, keys, version)
 		if err != nil {
 			handleStoreErr(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"app_id": appID, "env": env, "version": version,
+			"app_id": appID, "env": env, "version": ver,
 			"configs": batch,
 		})
 		return
 	}
 
-	configs, _, err := h.mgr.GetAll(r.Context(), appID, env, version)
+	configs, ver, err := h.mgr.GetAll(r.Context(), appID, env, version)
 	if err != nil {
 		handleStoreErr(w, err)
 		return
@@ -152,7 +154,7 @@ func (h *Handlers) GetEnvConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"app_id": appID, "env": env, "version": version,
+		"app_id": appID, "env": env, "version": ver,
 		"configs": configs,
 	})
 }
