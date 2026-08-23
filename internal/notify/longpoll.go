@@ -54,14 +54,23 @@ func parseSince(s string) int64 {
 	return n
 }
 
-// writeChange emits a change payload as JSON.
+// writeChange emits a change payload as JSON. The payload is the Change itself,
+// whose Changed field Hub.Publish sets to true so the on-wire sentinel for "a
+// change arrived" is distinct from the writeNoChange timeout response.
+//
+// We embed *Change rather than the value Change plus a sibling Changed field.
+// An earlier version declared a sibling `Changed bool json:"changed"` field
+// alongside the embedded Change: because Change also has a Changed field with
+// the same JSON tag, encoding/json resolves the duplicate by nesting depth and
+// the shallow sibling shadows Change.Changed on both marshal and unmarshal —
+// so the sentinel serialized as false even when Publish set it true. A pointer
+// embed has no sibling field, so Change.Changed is the sole "changed" key.
 func writeChange(w http.ResponseWriter, c Change) {
 	w.Header().Set("Content-Type", "application/json")
 	payload := struct {
-		Changed bool `json:"changed"`
-		Change
+		*Change
 	}{
-		Change: c,
+		Change: &c,
 	}
 	_ = json.NewEncoder(w).Encode(payload)
 }

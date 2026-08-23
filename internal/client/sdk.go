@@ -113,6 +113,11 @@ func (c *Client) GetAll(ctx context.Context, appID, env string) (map[string]type
 // change is published for the given app+env. It returns immediately; the loop
 // runs until Close is called or ctx is canceled. Watch is a no-op when no
 // cache is configured (nothing to refresh).
+//
+// Before subscribing, Watch seeds the cache with a full-bundle fetch so that
+// reads return current values even before the first publish notification lands
+// (otherwise callers reading through Get would hit the server on every miss
+// until the first change — and serve stale on-disk cache during that window).
 func (c *Client) Watch(ctx context.Context, appID, env string) {
 	if c.cache == nil {
 		return
@@ -122,8 +127,14 @@ func (c *Client) Watch(ctx context.Context, appID, env string) {
 
 // watchLoop repeatedly issues a long-poll request; on a reported change it
 // refetches the whole bundle and updates the cache. Transient errors back off
-// for a second before retrying.
+// for a second before retrying. It seeds the cache once at startup so callers
+// see current values before the first publish notification.
 func (c *Client) watchLoop(ctx context.Context, appID, env string) {
+	// Seed: get the current bundle into the cache so reads are fresh from the
+	// start. Best-effort; if the server is down, fall back to whatever cache
+	// exists and rely on the poll loop to populate it once reachable.
+	_, _ = c.GetAll(ctx, appID, env)
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -150,7 +161,10 @@ func (c *Client) watchLoop(ctx context.Context, appID, env string) {
 	}
 }
 
-// poll issues one long-poll request and reports whether a change arrived.
+// poll issues one long-poll request and reports whether a change arrived. A
+// change is signaled solely by the server's `changed` flag — not by a nonzero
+// version — because a bundle deletion publishes with version 0 and must still
+// trigger a refresh (otherwise the deleted keys linger in the cache forever).
 func (c *Client) poll(ctx context.Context, appID, env string) (bool, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, 65*time.Second)
 	defer cancel()
@@ -174,10 +188,7 @@ func (c *Client) poll(ctx context.Context, appID, env string) (bool, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		return false, err
 	}
-	if !body.Changed {
-		return false, nil
-	}
-	return body.Version > 0, nil
+	return body.Changed, nil
 }
 
 // Close stops the background watch loop(s). It is idempotent and does not

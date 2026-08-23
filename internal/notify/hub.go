@@ -50,10 +50,12 @@ func (h *Hub) Unsubscribe(id uint64) {
 // Publish fans a change out to every matching subscriber. Non-blocking: a
 // subscriber whose buffer is full is skipped (it will pick up the next change
 // on its current long-poll cycle). At is stamped at publish time so clients
-// can filter with ?since.
+// can filter with ?since. Changed is set true so the on-wire sentinel for "a
+// change arrived" is distinct from the "no change" timeout response.
 func (h *Hub) Publish(appID, env string, version int, changedKeys []string) {
 	c := Change{
-		AppID: appID, Env: env, Version: version,
+		Changed: true,
+		AppID:   appID, Env: env, Version: version,
 		ChangedKeys: changedKeys, At: utils.Now().UnixNano(),
 	}
 	h.mu.RLock()
