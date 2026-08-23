@@ -70,7 +70,15 @@ func New(opts Options) (*Client, error) {
 }
 
 // Get fetches a single config value, preferring the local cache when fresh.
-// On network error and a stale/absent cache, returns ErrUnavailable.
+// A fresh cache hit returns immediately without consulting the server.
+//
+// When a refetch is needed:
+//   - an HTTP 404 (the bundle/key was deleted centrally) evicts the stale cache
+//     entry and returns ErrNotFound — the consumer never sees a value the
+//     center no longer holds;
+//   - a transient network failure falls back to a stale cache entry (ignoring
+//     TTL) so the consumer keeps running during an outage, or returns
+//     ErrUnavailable when no cache entry exists.
 func (c *Client) Get(ctx context.Context, appID, env, key string) (types.ConfigValue, error) {
 	if c.cache != nil {
 		if v, ok := c.cache.get(appID, env, key); ok {
@@ -79,9 +87,16 @@ func (c *Client) Get(ctx context.Context, appID, env, key string) (types.ConfigV
 	}
 	cv, err := c.fetchGet(ctx, appID, env, key)
 	if err != nil {
+		// Explicit "not found" from the server: the config no longer exists
+		// centrally. Drop any stale cached copy so subsequent reads stay
+		// consistent and surface the deletion.
+		if IsNotFound(err) && c.cache != nil {
+			c.cache.invalidate(appID, env)
+		}
 		// Fallback: return a stale cache entry even if expired, so the consumer
-		// gets *something* during an outage.
-		if c.cache != nil {
+		// gets *something* during a network outage — but only for transient
+		// errors, never for an explicit not-found.
+		if !IsNotFound(err) && c.cache != nil {
 			if v, ok := c.cache.getStale(appID, env, key); ok {
 				return v, nil
 			}
@@ -94,7 +109,10 @@ func (c *Client) Get(ctx context.Context, appID, env, key string) (types.ConfigV
 	return cv, nil
 }
 
-// GetAll fetches every entry in a bundle and returns a key→value map.
+// GetAll fetches every entry in a bundle and returns a key→value map. When the
+// bundle has been deleted centrally the server returns 404; GetAll surfaces that
+// as ErrNotFound (and does not touch the cache here — the watch loop evicts the
+// stale file on the deleted signal).
 func (c *Client) GetAll(ctx context.Context, appID, env string) (map[string]types.ConfigValue, error) {
 	var resp struct {
 		Configs map[string]types.ConfigValue `json:"configs"`
@@ -120,9 +138,11 @@ func (c *Client) Watch(ctx context.Context, appID, env string) {
 	go c.watchLoop(ctx, appID, env)
 }
 
-// watchLoop repeatedly issues a long-poll request; on a reported change it
-// refetches the whole bundle and updates the cache. Transient errors back off
-// for a second before retrying.
+// watchLoop repeatedly issues a long-poll request. On a reported change it
+// refetches the whole bundle and replaces the cache; on a reported deletion it
+// evicts the bundle's cache file so callers stop seeing the pre-deletion value
+// (the refetch would 404 since the bundle no longer exists). Transient errors
+// back off for a second before retrying.
 func (c *Client) watchLoop(ctx context.Context, appID, env string) {
 	for {
 		select {
@@ -132,7 +152,7 @@ func (c *Client) watchLoop(ctx context.Context, appID, env string) {
 			return
 		default:
 		}
-		changed, err := c.poll(ctx, appID, env)
+		change, err := c.poll(ctx, appID, env)
 		if err != nil {
 			select {
 			case <-ctx.Done():
@@ -143,28 +163,45 @@ func (c *Client) watchLoop(ctx context.Context, appID, env string) {
 			}
 			continue
 		}
-		if changed {
+		switch change {
+		case changeDeleted:
+			// Bundle is gone centrally: drop the stale cache file so subsequent
+			// reads surface the deletion instead of pre-deletion values.
+			if c.cache != nil {
+				c.cache.invalidate(appID, env)
+			}
+		case changeUpdated:
 			// Best-effort refresh; cache is the source of truth for callers.
 			_, _ = c.GetAll(ctx, appID, env)
 		}
 	}
 }
 
-// poll issues one long-poll request and reports whether a change arrived.
-func (c *Client) poll(ctx context.Context, appID, env string) (bool, error) {
+// pollResult distinguishes the long-poll outcomes the watch loop acts on.
+type pollResult int
+
+const (
+	changeNone pollResult = iota
+	changeUpdated
+	changeDeleted
+)
+
+// poll issues one long-poll request and reports whether a change arrived, and
+// whether it was a deletion (the whole bundle was removed).
+func (c *Client) poll(ctx context.Context, appID, env string) (pollResult, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, 65*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet,
 		c.baseURL+fmt.Sprintf("/api/v1/watch/%s/%s", appID, env), nil)
 	if err != nil {
-		return false, err
+		return changeNone, err
 	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return false, err
+		return changeNone, err
 	}
 	defer resp.Body.Close()
 	var body struct {
@@ -173,9 +210,12 @@ func (c *Client) poll(ctx context.Context, appID, env string) (bool, error) {
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&body)
 	if body.Deleted {
-		return true, nil
+		return changeDeleted, nil
 	}
-	return body.Changed, nil
+	if body.Changed {
+		return changeUpdated, nil
+	}
+	return changeNone, nil
 }
 
 // Close stops the background watch loop(s). It is idempotent and does not
@@ -216,7 +256,7 @@ func (c *Client) fetchJSON(ctx context.Context, path string, v any) error {
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return fmt.Errorf("config-center %s: status %d: %s", path, resp.StatusCode, body)
+		return &statusError{code: resp.StatusCode, path: path, body: string(body)}
 	}
 	return json.NewDecoder(resp.Body).Decode(v)
 }
@@ -224,6 +264,39 @@ func (c *Client) fetchJSON(ctx context.Context, path string, v any) error {
 // ErrUnavailable is returned when the server is unreachable and no usable
 // cache entry exists.
 var ErrUnavailable = errors.New("config-center unavailable")
+
+// ErrNotFound is returned when the server confirms a key or bundle no longer
+// exists (HTTP 404). It signals a real deletion, not a transient outage, so
+// callers should not fall back to stale cache.
+var ErrNotFound = errors.New("config-center not found")
+
+// statusError carries a non-2xx HTTP response so callers can distinguish an
+// explicit server-side "not found" (404) from transport-layer failures.
+type statusError struct {
+	code int
+	path string
+	body string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("config-center %s: status %d: %s", e.path, e.code, e.body)
+}
+
+// IsNotFound reports whether err is (or wraps) an explicit "not found" from the
+// server: an ErrNotFound sentinel, or a statusError whose HTTP code is 404.
+func IsNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrNotFound) {
+		return true
+	}
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.code == http.StatusNotFound
+	}
+	return false
+}
 
 // cache is a file-backed key-value store, one JSON file per app/env bundle.
 type cache struct {
@@ -293,6 +366,12 @@ func (c *cache) put(appID, env, key string, cv types.ConfigValue) {
 func (c *cache) putAll(appID, env string, configs map[string]types.ConfigValue) {
 	cf := cacheFile{Configs: configs, SavedAt: time.Now()}
 	_ = c.write(appID, env, cf)
+}
+
+// invalidate removes the cached bundle file. Called when the server reports the
+// bundle was deleted, so subsequent reads stop returning pre-deletion values.
+func (c *cache) invalidate(appID, env string) {
+	_ = os.Remove(c.pathFor(appID, env))
 }
 
 // read loads a cache file. Returns ok=false on missing/invalid file.
